@@ -1,5 +1,8 @@
 /target/
 **/target/
+center/node_modules/
+center/dist/
+center/src-tauri/target/
 *.bak
 *.lunar-bak
 *.log

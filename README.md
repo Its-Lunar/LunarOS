@@ -2,11 +2,11 @@
 
 A lightweight desktop setup and tuning pack for Windows 10 and 11. Built so you can get a clean, fast, glass-styled desktop without downloading sketchy custom ISOs or breaking your games.
 
-Everything lives in one installer (`LunarOS-Setup.exe`). Defender, TPM, Secure Boot, UAC, and Windows Update stay on, so Vanguard, EAC, BattlEye, Ricochet, and VAC keep working.
+Everything ships with the native **LunarOS Command Center** (`LunarOS_2.0.0_x64-setup.exe`). Defender, TPM, Secure Boot, UAC, and Windows Update stay on, so Vanguard, EAC, BattlEye, Ricochet, and VAC keep working.
 
 ## Pick a profile
 
-Run `LunarOS-Setup.exe` from [Releases](https://github.com/Its-Lunar/LunarOS/releases/latest) and pick what fits your PC:
+Run `LunarOS_2.0.0_x64-setup.exe` from [Releases](https://github.com/Its-Lunar/LunarOS/releases/latest) and verify it against `SHA256SUMS.txt`. Then pick what fits your PC:
 
 | Profile | Who it's for | What you get |
 | --- | --- | --- |
