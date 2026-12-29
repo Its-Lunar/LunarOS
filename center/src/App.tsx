@@ -11,6 +11,7 @@ import {
   HardDrive,
   LayoutDashboard,
   Layers,
+  ListChecks,
   MemoryStick,
   Minus,
   Palette,
@@ -24,7 +25,21 @@ import {
 import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from "recharts";
 import logo from "./assets/logo.png";
 
-type Page = "overview" | "appearance" | "performance" | "apps";
+type Page = "overview" | "processes" | "appearance" | "performance" | "apps";
+
+interface TopProcess {
+  pid: number;
+  name: string;
+  ram_mb: number;
+  cpu: number;
+  protected: boolean;
+}
+
+interface TweakStatus {
+  label: string;
+  on: boolean;
+  detail: string;
+}
 
 interface ToolStatus {
   name: string;
@@ -43,6 +58,7 @@ interface Stats {
   process_count: number;
   smooth_mb: number;
   tools: ToolStatus[];
+  top_processes: TopProcess[];
 }
 
 interface Sample {
@@ -53,6 +69,7 @@ interface Sample {
 
 const navItems: { id: Page; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "processes", label: "Processes", icon: ListChecks },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "performance", label: "Performance", icon: Gauge },
   { id: "apps", label: "Apps & Tools", icon: Layers },
@@ -81,6 +98,8 @@ export default function App() {
   const [analog, setAnalog] = useState(true);
   const [seconds, setSeconds] = useState(true);
   const [startAt, setStartAt] = useState<"middle" | "pill" | "button">("middle");
+  const [tweaks, setTweaks] = useState<TweakStatus[]>([]);
+  const [killingPid, setKillingPid] = useState<number | null>(null);
   const [logOpen, setLogOpen] = useState(false);
   const tintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -132,12 +151,64 @@ export default function App() {
     };
   }, []);
 
+  const loadTweaks = async () => {
+    try {
+      const list = await invoke<TweakStatus[]>("get_tweaks_status");
+      setTweaks(list);
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (page === "performance") void loadTweaks();
+  }, [page]);
+
+  const endProc = async (p: TopProcess) => {
+    setKillingPid(p.pid);
+    try {
+      const res = await invoke<string>("end_process", { pid: p.pid, expectedName: p.name });
+      setLog(res);
+      await poll();
+    } catch (e) {
+      setLog(`Error: ${e}`);
+    } finally {
+      setKillingPid(null);
+    }
+  };
+
+  const selectProfile = async (profile: "lite" | "balanced" | "full" | "gamer") => {
+    setBusy(true);
+    try {
+      const res = await invoke<string>("apply_profile", { profile });
+      setLog(res);
+      const st = await invoke<{
+        tint: number;
+        speed: "relaxed" | "normal" | "snappy";
+        material: "liquid" | "classic";
+        analog: boolean;
+        seconds: boolean;
+        start_at: "middle" | "pill" | "button";
+      }>("get_smooth_style");
+      setTint(st.tint);
+      setSpeed(st.speed);
+      setMaterial(st.material);
+      setAnalog(st.analog);
+      setSeconds(st.seconds);
+      setStartAt(st.start_at);
+      await poll();
+    } catch (e) {
+      setLog(`Error: ${e}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const act = async (name: string) => {
     setBusy(true);
     try {
       const res = await invoke<string>("run_action", { action: name });
       setLog(res);
       await poll();
+      if (page === "performance") void loadTweaks();
     } catch (e) {
       setLog(`Error: ${e}`);
     } finally {
@@ -397,6 +468,26 @@ export default function App() {
                   </div>
                 </div>
 
+                {/* Profile Switcher */}
+                <div className="rounded-xl bg-card border border-line p-4 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[13px] font-semibold text-white">Desktop Profile</div>
+                    <div className="text-[11px] text-slate-400">One-click Smooth glass & performance preset</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {(["lite", "balanced", "full", "gamer"] as const).map((p) => (
+                      <button
+                        key={p}
+                        onClick={() => selectProfile(p)}
+                        disabled={busy}
+                        className="px-3.5 py-1.5 rounded-lg bg-surface border border-line hover:border-accent text-[12px] font-semibold capitalize text-slate-200 transition disabled:opacity-50"
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Running Stack Pills */}
                 <div className="grid grid-cols-6 gap-2.5">
                   {(stats?.tools ?? []).map((t) => (
@@ -410,6 +501,65 @@ export default function App() {
                   ))}
                 </div>
               </>
+            )}
+
+            {page === "processes" && (
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[14.5px] font-semibold text-white">Top Processes by RAM</div>
+                    <div className="text-[11.5px] text-slate-400">Live snapshot of the 18 heaviest apps · system & security processes are protected</div>
+                  </div>
+                  <button
+                    onClick={() => launch("argus")}
+                    disabled={launchingTool !== null}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent hover:bg-blue-400 text-slate-950 text-[12px] font-semibold transition shrink-0 disabled:opacity-50"
+                  >
+                    Open full Argus
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="rounded-xl bg-card border border-line overflow-hidden">
+                  <table className="w-full text-left text-[12px]">
+                    <thead className="bg-surface border-b border-line text-[10.5px] uppercase tracking-wider text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5 font-semibold">Process</th>
+                        <th className="px-3 py-2.5 font-semibold">PID</th>
+                        <th className="px-3 py-2.5 font-semibold text-right">RAM</th>
+                        <th className="px-3 py-2.5 font-semibold text-right">CPU</th>
+                        <th className="px-4 py-2.5 font-semibold text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line/60">
+                      {(stats?.top_processes ?? []).map((p) => (
+                        <tr key={p.pid} className="hover:bg-surface/60 transition">
+                          <td className="px-4 py-2 font-medium text-slate-200 truncate max-w-[220px]">{p.name}</td>
+                          <td className="px-3 py-2 font-mono text-slate-500">{p.pid}</td>
+                          <td className="px-3 py-2 font-mono text-right text-slate-200">{p.ram_mb} MB</td>
+                          <td className="px-3 py-2 font-mono text-right text-slate-400">{p.cpu}%</td>
+                          <td className="px-4 py-2 text-right">
+                            {p.protected ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-[10.5px] text-emerald-400">
+                                <ShieldCheck className="w-3 h-3" />
+                                Protected
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => endProc(p)}
+                                disabled={killingPid !== null}
+                                className="px-2.5 py-1 rounded-lg bg-surface border border-line hover:border-rose-400 hover:text-rose-300 text-[11px] font-semibold text-slate-300 transition disabled:opacity-50"
+                              >
+                                End
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             )}
 
             {page === "appearance" && (
@@ -550,28 +700,61 @@ export default function App() {
             )}
 
             {page === "performance" && (
-              <div className="grid grid-cols-2 gap-3.5">
-                {[
-                  { id: "clean", title: "Clean Temp & Logs", desc: "Clear %TEMP% and stale Smooth logs safely.", icon: Trash2 },
-                  { id: "benchmark", title: "Save Benchmark", desc: "Write RAM, disk, and process snapshot to JSON.", icon: Activity },
-                  { id: "anim-fast", title: "Instant Menus (0ms)", desc: "Remove Windows MenuShowDelay lag.", icon: Zap },
-                  { id: "startup-audit", title: "Startup Audit", desc: "Inspect autostart apps ranked by RAM.", icon: RefreshCw },
-                ].map((c) => (
-                  <div key={c.id} className="rounded-xl bg-card border border-line p-5 flex flex-col justify-between gap-4">
-                    <div className="space-y-2">
-                      <c.icon className="w-5 h-5 text-accent" />
-                      <div className="text-[15px] font-semibold text-white">{c.title}</div>
-                      <div className="text-[12px] text-slate-400">{c.desc}</div>
-                    </div>
+              <div className="space-y-4">
+                <div className="rounded-xl bg-card border border-line p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[13.5px] font-semibold text-white">Active Windows & Shell Tweaks</div>
                     <button
-                      onClick={() => act(c.id)}
-                      disabled={busy}
-                      className="w-full py-2 rounded-xl bg-surface border border-line hover:border-accent text-[12.5px] font-semibold text-slate-200 transition"
+                      onClick={loadTweaks}
+                      className="text-[11px] text-accent hover:underline"
                     >
-                      Run
+                      Refresh
                     </button>
                   </div>
-                ))}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {tweaks.map((tw) => (
+                      <div key={tw.label} className="rounded-lg bg-surface border border-line px-3 py-2 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[12px] font-semibold text-slate-200 truncate">{tw.label}</div>
+                          <div className="text-[10.5px] text-slate-500 truncate">{tw.detail}</div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold shrink-0 ${
+                            tw.on
+                              ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                              : "bg-slate-800 text-slate-400 border border-slate-700"
+                          }`}
+                        >
+                          {tw.on ? "ON" : "OFF"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3.5">
+                  {[
+                    { id: "clean", title: "Clean Temp & Logs", desc: "Clear %TEMP% and stale Smooth logs safely.", icon: Trash2 },
+                    { id: "benchmark", title: "Save Benchmark", desc: "Write RAM, disk, and process snapshot to JSON.", icon: Activity },
+                    { id: "anim-fast", title: "Instant Menus (0ms)", desc: "Remove Windows MenuShowDelay lag.", icon: Zap },
+                    { id: "startup-audit", title: "Startup Audit", desc: "Inspect autostart apps ranked by RAM.", icon: RefreshCw },
+                  ].map((c) => (
+                    <div key={c.id} className="rounded-xl bg-card border border-line p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <c.icon className="w-5 h-5 text-accent" />
+                        <div className="text-[15px] font-semibold text-white">{c.title}</div>
+                        <div className="text-[12px] text-slate-400">{c.desc}</div>
+                      </div>
+                      <button
+                        onClick={() => act(c.id)}
+                        disabled={busy}
+                        className="w-full py-2 rounded-xl bg-surface border border-line hover:border-accent text-[12.5px] font-semibold text-slate-200 transition"
+                      >
+                        Run
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 

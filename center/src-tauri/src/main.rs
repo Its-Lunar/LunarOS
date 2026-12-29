@@ -39,6 +39,22 @@ struct ToolStatus {
 }
 
 #[derive(Serialize)]
+struct TopProcess {
+    pid: u32,
+    name: String,
+    ram_mb: f32,
+    cpu: f32,
+    protected: bool,
+}
+
+#[derive(Serialize)]
+struct TweakStatus {
+    label: &'static str,
+    on: bool,
+    detail: &'static str,
+}
+
+#[derive(Serialize)]
 struct Stats {
     cpu: f32,
     ram_used_gb: f32,
@@ -50,6 +66,7 @@ struct Stats {
     process_count: usize,
     smooth_mb: f32,
     tools: Vec<ToolStatus>,
+    top_processes: Vec<TopProcess>,
 }
 
 #[derive(Serialize)]
@@ -251,6 +268,29 @@ fn proc_ram_mb(sys: &System, exact_names: &[&str]) -> (bool, f32) {
     (found, safe_nonneg(bytes as f32 / (1024.0 * 1024.0)))
 }
 
+fn is_protected_process(name_lower: &str) -> bool {
+    const PROTECTED: &[&str] = &[
+        "system",
+        "system idle process",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "services.exe",
+        "lsass.exe",
+        "winlogon.exe",
+        "dwm.exe",
+        "svchost.exe",
+        "explorer.exe",
+        "msmpeng.exe",
+        "securityhealthservice.exe",
+        "smooth.exe",
+        "lunaros-center.exe",
+        "argus-service.exe",
+        "argusprivileged.exe",
+    ];
+    PROTECTED.contains(&name_lower)
+}
+
 #[tauri::command]
 fn get_stats(state: State<'_, SysState>) -> Result<Stats, String> {
     let mut guard = state.sys.lock().map_err(|_| "telemetry lock failed".to_string())?;
@@ -292,6 +332,24 @@ fn get_stats(state: State<'_, SysState>) -> Result<Stats, String> {
     let (wh_on, wh_mb) = proc_ram_mb(sys, &["windhawk.exe", "windhawk"]);
     let (gw_on, gw_mb) = proc_ram_mb(sys, &["glazewm.exe", "glazewm"]);
 
+    let mut top_processes: Vec<TopProcess> = sys
+        .processes()
+        .iter()
+        .map(|(pid, p)| {
+            let name = p.name().to_string_lossy().to_string();
+            let lower = name.to_lowercase();
+            TopProcess {
+                pid: pid.as_u32(),
+                protected: is_protected_process(&lower),
+                name,
+                ram_mb: safe_nonneg(p.memory() as f32 / (1024.0 * 1024.0)),
+                cpu: safe_pct(p.cpu_usage()),
+            }
+        })
+        .collect();
+    top_processes.sort_by(|a, b| b.ram_mb.total_cmp(&a.ram_mb));
+    top_processes.truncate(18);
+
     Ok(Stats {
         cpu,
         ram_used_gb: used_ram,
@@ -310,7 +368,132 @@ fn get_stats(state: State<'_, SysState>) -> Result<Stats, String> {
             ToolStatus { name: "Windhawk", running: wh_on, ram_mb: wh_mb },
             ToolStatus { name: "GlazeWM", running: gw_on, ram_mb: gw_mb },
         ],
+        top_processes,
     })
+}
+
+#[tauri::command]
+fn end_process(state: State<'_, SysState>, pid: u32, expected_name: String) -> Result<String, String> {
+    if pid == 0 || pid == std::process::id() {
+        return Err("refusing to terminate this process".into());
+    }
+    let mut guard = state.sys.lock().map_err(|_| "telemetry lock failed".to_string())?;
+    let (sys, _) = &mut *guard;
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let target_pid = sysinfo::Pid::from_u32(pid);
+    let proc_info = sys.process(target_pid).ok_or_else(|| "process not found".to_string())?;
+    let name = proc_info.name().to_string_lossy().to_string();
+    let lower = name.to_lowercase();
+    if lower != expected_name.to_lowercase() {
+        return Err("process changed since last refresh; aborted".into());
+    }
+    if is_protected_process(&lower) {
+        return Err(format!("refusing to terminate protected process: {name}"));
+    }
+    if proc_info.kill() {
+        Ok(format!("ended {name} (PID {pid})"))
+    } else {
+        Err(format!("could not end {name} (may require Admin in Argus)"))
+    }
+}
+
+#[tauri::command]
+fn apply_profile(state: State<'_, SysState>, profile: String) -> Result<String, String> {
+    let (material, tint, speed, glass, shadows, step_aside) = match profile.as_str() {
+        "lite" => ("classic", 0.70_f64, "normal", "wallpaper", 0.0_f64, true),
+        "balanced" => ("liquid", 0.35_f64, "normal", "live", 100.0_f64, true),
+        "full" => ("liquid", 0.30_f64, "snappy", "live", 100.0_f64, true),
+        "gamer" => ("liquid", 0.30_f64, "snappy", "live", 100.0_f64, true),
+        _ => return Err("unknown profile".into()),
+    };
+    let _guard = state.cfg_lock.lock().map_err(|_| "config lock failed".to_string())?;
+    let path = smooth_config_path()?;
+    let text = read_bounded_text(&path, MAX_CONFIG_BYTES)?;
+    let mut doc = text.parse::<DocumentMut>().map_err(|e| format!("invalid smooth config: {e}"))?;
+    {
+        let look = ensure_table(&mut doc, "look")?;
+        look["material"] = value(material);
+        look["tint"] = value(tint);
+        look["speed"] = value(speed);
+        look["glass"] = value(glass);
+        look["shadows"] = value(shadows);
+    }
+    {
+        let games = ensure_table(&mut doc, "games")?;
+        games["step_aside"] = value(step_aside);
+    }
+    atomic_write(&path, &doc.to_string())?;
+    if profile == "gamer" {
+        let _ = run_ctl("game-on");
+    }
+    Ok(format!("applied {profile} profile ({material}, tint={tint:.2}, {speed})"))
+}
+
+fn reg_query_value(key: &str, value_name: &str) -> Option<String> {
+    let root = std::env::var_os("SystemRoot")?;
+    let reg = PathBuf::from(root).join("System32").join("reg.exe");
+    if !reg.is_file() {
+        return None;
+    }
+    let mut cmd = Command::new(reg);
+    cmd.args(["query", key, "/v", value_name]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    stdout
+        .lines()
+        .find(|l| l.contains(value_name))
+        .and_then(|l| l.split_whitespace().last())
+        .map(|s| s.to_string())
+}
+
+#[tauri::command]
+async fn get_tweaks_status() -> Result<Vec<TweakStatus>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let transparency = reg_query_value(
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency",
+        )
+        .is_some_and(|v| v == "0x1");
+        let game_mode = reg_query_value(r"HKCU\Software\Microsoft\GameBar", "AutoGameModeEnabled")
+            .is_some_and(|v| v == "0x1");
+        let menu_fast = reg_query_value(r"HKCU\Control Panel\Desktop", "MenuShowDelay")
+            .is_some_and(|v| v == "0");
+        let argus_hook = reg_query_value(
+            r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\taskmgr.exe",
+            "Debugger",
+        )
+        .is_some_and(|v| v.to_lowercase().contains("argus"));
+
+        Ok(vec![
+            TweakStatus {
+                label: "DComp Transparency",
+                on: transparency,
+                detail: "Required for real Liquid Glass",
+            },
+            TweakStatus {
+                label: "Windows Game Mode",
+                on: game_mode,
+                detail: "Prioritizes games for smoother frame times",
+            },
+            TweakStatus {
+                label: "Instant Menus (0ms)",
+                on: menu_fast,
+                detail: "Zero MenuShowDelay on right-click menus",
+            },
+            TweakStatus {
+                label: "Argus TaskMgr Hook",
+                on: argus_hook,
+                detail: "Ctrl+Shift+Esc opens Argus instead of stock TaskMgr",
+            },
+        ])
+    })
+    .await
+    .map_err(|e| format!("task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -601,6 +784,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_stats,
+            end_process,
+            apply_profile,
+            get_tweaks_status,
             run_action,
             get_smooth_style,
             set_smooth_style,
