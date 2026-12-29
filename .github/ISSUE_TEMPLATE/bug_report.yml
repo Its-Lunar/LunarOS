@@ -1,0 +1,36 @@
+name: Bug Report
+description: Report a bug, crash, visual issue, or performance regression in LunarOS.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      options:
+        - Lite
+        - Balanced
+        - Full
+        - Uninstall / Revert
+    validations:
+      required: true
+  - type: input
+    id: specs
+    attributes:
+      label: PC Specs & Windows Version
+      placeholder: "e.g. Windows 11 24H2, 16 GB RAM, GTX 1660 SUPER"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and steps to reproduce it.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: false

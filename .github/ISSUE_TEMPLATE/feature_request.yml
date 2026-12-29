@@ -1,0 +1,23 @@
+name: Feature Request
+description: Suggest a new customization, optimization, theme, or tool for LunarOS.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Describe your idea
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Installer (LunarOS-Setup.exe)
+        - Liquid Glass / Visuals
+        - Performance / Debloat
+        - Companion Tools (Argus / GlazeWM / Windhawk / Everything)
+        - Documentation / Other
+    validations:
+      required: false

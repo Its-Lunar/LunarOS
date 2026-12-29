@@ -1,0 +1,49 @@
+# Smooth Lite profile — built for low-end PCs, older laptops, and integrated GPUs.
+# Runs at ~20-25 MB RAM and ~0% idle CPU/GPU while feeling faster than stock Windows 11.
+
+[general]
+language = "auto"
+size = 100.0
+replace_taskbar = true
+win_key = true
+alt_tab = true
+media_keys = true
+clips_key = true
+search_key = true
+clock = "auto"
+welcomed = true
+updates = true
+
+[look]
+material = "classic"
+theme = "dark"
+glass = "wallpaper"
+tint = 0.65
+shadows = 0.0
+corners = 100.0
+border = "normal"
+accent = ""
+animations = "on"
+style = "calm"
+speed = "snappy"
+marquee = false
+saving = "always"
+album_colour = false
+
+[bar]
+edge = "bottom"
+hide = "never"
+reserve_space = true
+magnify = false
+hop = false
+previews = "never"
+peek = false
+
+[search]
+everything = true
+windows_start = false
+
+[tools]
+task_manager = ""
+file_manager = ""
+settings = ""

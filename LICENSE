@@ -1,0 +1,22 @@
+LUNAROS PROPRIETARY LICENSE
+Copyright (c) 2026 Its-Lunar. All rights reserved.
+
+This repository, its installer ("LunarOS-Setup.exe"), branding, configuration
+presets, documentation, automation scripts, and original materials (collectively,
+"LunarOS") are made publicly accessible solely for:
+  1. Downloading and using official LunarOS releases for personal, non-commercial use.
+  2. Viewing documentation, reporting bugs, submitting feedback, and opening issues.
+
+Unless expressly permitted in writing by the copyright holder, you may NOT:
+  - Copy, modify, sublicense, redistribute, or re-publish LunarOS as your own product.
+  - Use LunarOS for commercial purposes or sell derivative packages.
+  - Claim ownership of the LunarOS name, branding, or original installer code.
+
+Nothing in this license restricts any rights granted under the original licenses
+of third-party open-source components listed in THIRD_PARTY_NOTICES.md.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHOR OR COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY
+ARISING FROM THE USE OF THIS SOFTWARE.

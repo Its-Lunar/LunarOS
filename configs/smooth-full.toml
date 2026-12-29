@@ -1,0 +1,48 @@
+# Smooth Full profile — crystal-clear Schlick-Fresnel Apple Liquid Glass for desktop/gaming PCs.
+
+[general]
+language = "auto"
+size = 100.0
+replace_taskbar = true
+win_key = true
+alt_tab = true
+media_keys = true
+clips_key = true
+search_key = true
+clock = "auto"
+welcomed = true
+updates = true
+
+[look]
+material = "liquid"
+theme = "dark"
+glass = "live"
+tint = 0.30
+shadows = 100.0
+corners = 100.0
+border = "normal"
+accent = ""
+animations = "windows"
+style = "springy"
+speed = "snappy"
+marquee = true
+saving = "windows"
+album_colour = true
+
+[bar]
+edge = "bottom"
+hide = "never"
+reserve_space = true
+magnify = true
+growth = 1.4
+hop = true
+previews = "always"
+
+[search]
+everything = true
+windows_start = false
+
+[tools]
+task_manager = ""
+file_manager = ""
+settings = ""
