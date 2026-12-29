@@ -1,20 +1,12 @@
-# Security Policy
+# Security
 
-## Reporting a Vulnerability
+Found a bug with security impact? Please don't post it in a public issue.
 
-Please **do not** open a public issue for security vulnerabilities.
+Use GitHub Security Advisories (`Security -> Advisories -> Report a vulnerability`) and include:
+- which version and profile you used
+- how to reproduce it
+- what you expected vs. what happened
 
-Instead, report vulnerabilities privately through **GitHub Security Advisories**
-on this repository (`Security → Advisories → Report a vulnerability`), including:
-- Affected version / profile (`Lite`, `Balanced`, `Full`)
-- Steps to reproduce
-- Expected vs. actual behavior
-- Relevant logs (please redact personal paths/tokens if any)
+I'll look at it as soon as I can and push a fix in a release.
 
-We aim to acknowledge reports within **72 hours** and ship fixes via new
-tagged releases.
-
-## Scope & Safety
-- LunarOS never disables Windows Defender, SmartScreen, UAC, or Windows Update.
-- Always download `LunarOS-Setup.exe` exclusively from the official
-  [Releases](https://github.com/Its-Lunar/LunarOS/releases) page.
+Also: only grab `LunarOS-Setup.exe` from the official [Releases](https://github.com/Its-Lunar/LunarOS/releases) page.

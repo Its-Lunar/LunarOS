@@ -1,5 +1,4 @@
-//! LunarOS-Setup.exe — Single-file portable installer for LunarOS.
-//! Embeds Smooth, profile presets, configs, and PowerShell automation scripts.
+// Single-file installer for LunarOS. Embeds Smooth, configs, and scripts.
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -18,11 +17,8 @@ const OS_CTL_PS1: &str = include_str!("../../tools/os-ctl.ps1");
 
 fn banner() {
     println!();
-    println!("  ================================================================");
-    println!("    LunarOS Setup  v1.1.0  —  Fast, Glassy, Gamer-Safe Windows");
-    println!("  ================================================================");
-    println!("    Proprietary (c) 2026 Its-Lunar  |  All Rights Reserved");
-    println!("    Includes GPL-3.0 Smooth (source: github.com/Its-Lunar/smooth)");
+    println!("  LunarOS Setup v1.1.0");
+    println!("  (c) 2026 Its-Lunar. Smooth is GPL-3.0: github.com/Its-Lunar/smooth");
     println!();
 }
 
@@ -63,14 +59,14 @@ fn run_ps(script: &Path, extra_args: &[&str]) -> i32 {
     match status {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
-            eprintln!("Failed to run PowerShell: {e}");
+            eprintln!("could not start powershell: {e}");
             1
         }
     }
 }
 
 fn pause() {
-    print!("\n  Press Enter to continue...");
+    print!("\n  press enter to close...");
     let _ = io::stdout().flush();
     let mut s = String::new();
     let _ = io::stdin().read_line(&mut s);
@@ -105,17 +101,16 @@ fn main() {
     let picked = match choice {
         Some(c) => c.to_string(),
         None => {
-            println!("  Choose your LunarOS action:\n");
-            println!("    [1] Lite         Low-end PC (4-8 GB RAM, wallpaper glass, ~20-25 MB RAM)");
-            println!("    [2] Balanced     Daily driver (Liquid Glass, Everything, snappy springs)");
-            println!("    [3] Full         Desktop/Power (Liquid Glass, GlazeWM, Windhawk, Terminal)");
-            println!("    [4] Gamer        Anti-cheat safe gaming (smart-hide bar, zero game overhead)");
-            println!("    [5] Uninstall    Revert LunarOS changes & restore backups");
-            println!("    [6] Status       Show live CPU, RAM, GPU, disk & running stack");
-            println!("    [7] Update       Check GitHub for the latest LunarOS release");
-            println!("    [8] Benchmark    Save a RAM / process / disk snapshot");
-            println!("    [9] Exit\n");
-            print!("  Enter choice [1-9]: ");
+            println!("  1) Lite       - low-end PCs, wallpaper glass, ~20-25 MB RAM");
+            println!("  2) Balanced   - daily driver, liquid glass + Everything + Terminal");
+            println!("  3) Full       - everything above + GlazeWM + Windhawk");
+            println!("  4) Gamer      - liquid glass, smart-hide bar in fullscreen games");
+            println!("  5) Uninstall  - restore backups and undo changes");
+            println!("  6) Status     - check CPU, RAM, GPU, disk");
+            println!("  7) Update     - check GitHub for a newer build");
+            println!("  8) Benchmark  - save a RAM/process snapshot");
+            println!("  9) Exit\n");
+            print!("  > ");
             let _ = io::stdout().flush();
             let mut input = String::new();
             let _ = io::stdin().read_line(&mut input);
@@ -127,9 +122,8 @@ fn main() {
         return;
     }
 
-    println!("\n  Staging embedded LunarOS payload...");
     if let Err(e) = stage_payload(&stage) {
-        eprintln!("  Failed to stage payload: {e}");
+        eprintln!("failed to unpack files: {e}");
         if choice.is_none() {
             pause();
         }
@@ -137,29 +131,14 @@ fn main() {
     }
 
     let code = match picked.as_str() {
-        "1" => {
-            let mut a = vec!["-Profile", "Lite"];
-            if dry_run {
-                a.push("-DryRun");
-            }
-            run_ps(&stage.join("Install-LunarOS.ps1"), &a)
-        }
-        "2" => {
-            let mut a = vec!["-Profile", "Balanced"];
-            if dry_run {
-                a.push("-DryRun");
-            }
-            run_ps(&stage.join("Install-LunarOS.ps1"), &a)
-        }
-        "3" => {
-            let mut a = vec!["-Profile", "Full"];
-            if dry_run {
-                a.push("-DryRun");
-            }
-            run_ps(&stage.join("Install-LunarOS.ps1"), &a)
-        }
-        "4" => {
-            let mut a = vec!["-Profile", "Gamer"];
+        "1" | "2" | "3" | "4" => {
+            let profile = match picked.as_str() {
+                "1" => "Lite",
+                "2" => "Balanced",
+                "3" => "Full",
+                _ => "Gamer",
+            };
+            let mut a = vec!["-Profile", profile];
             if dry_run {
                 a.push("-DryRun");
             }
@@ -170,17 +149,17 @@ fn main() {
         "7" => run_ps(&stage.join("tools").join("os-ctl.ps1"), &["-Action", "update"]),
         "8" => run_ps(&stage.join("tools").join("os-ctl.ps1"), &["-Action", "benchmark"]),
         _ => {
-            println!("  Invalid choice.");
+            println!("invalid choice: {picked}");
             1
         }
     };
 
-    // Keep helper script accessible for user after install, otherwise clean up staging.
+    // Keep the admin script around after install; clean up for one-shot commands.
     if matches!(picked.as_str(), "5" | "6" | "7" | "8") {
         let _ = fs::remove_dir_all(&stage);
     } else if !dry_run {
-        println!("\n  Tip: For extra SSD/gaming gains, run this in Admin PowerShell:");
-        println!("       powershell -ExecutionPolicy Bypass -File \"{}\"", stage.join("Optimize-Windows-Admin.ps1").display());
+        println!("\n  optional admin tweaks (run powershell as admin):");
+        println!("  powershell -ExecutionPolicy Bypass -File \"{}\"", stage.join("Optimize-Windows-Admin.ps1").display());
     }
 
     if choice.is_none() {
