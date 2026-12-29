@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -21,7 +21,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
+import { Area, AreaChart, ResponsiveContainer, Tooltip, YAxis } from "recharts";
 import logo from "./assets/logo.png";
 
 type Page = "overview" | "appearance" | "performance" | "apps";
@@ -77,6 +77,12 @@ export default function App() {
   const [launchingTool, setLaunchingTool] = useState<string | null>(null);
   const [tint, setTint] = useState(0.3);
   const [speed, setSpeed] = useState<"relaxed" | "normal" | "snappy">("snappy");
+  const [material, setMaterial] = useState<"liquid" | "classic">("liquid");
+  const [analog, setAnalog] = useState(true);
+  const [seconds, setSeconds] = useState(true);
+  const [startAt, setStartAt] = useState<"middle" | "pill" | "button">("middle");
+  const [logOpen, setLogOpen] = useState(false);
+  const tintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const win = getCurrentWindow();
 
@@ -94,11 +100,22 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    invoke<{ tint: number; speed: "relaxed" | "normal" | "snappy" }>("get_smooth_style")
+    invoke<{
+      tint: number;
+      speed: "relaxed" | "normal" | "snappy";
+      material: "liquid" | "classic";
+      analog: boolean;
+      seconds: boolean;
+      start_at: "middle" | "pill" | "button";
+    }>("get_smooth_style")
       .then((st) => {
         if (!cancelled) {
           setTint(st.tint);
           setSpeed(st.speed);
+          setMaterial(st.material);
+          setAnalog(st.analog);
+          setSeconds(st.seconds);
+          setStartAt(st.start_at);
         }
       })
       .catch(() => {});
@@ -111,6 +128,7 @@ export default function App() {
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      if (tintTimer.current) clearTimeout(tintTimer.current);
     };
   }, []);
 
@@ -127,19 +145,56 @@ export default function App() {
     }
   };
 
-  const applyStyle = async (nextTint: number, nextSpeed: "relaxed" | "normal" | "snappy") => {
-    const prevTint = tint;
-    const prevSpeed = speed;
-    setTint(nextTint);
-    setSpeed(nextSpeed);
+  const applyStyle = async (patch: {
+    tint?: number;
+    speed?: "relaxed" | "normal" | "snappy";
+    material?: "liquid" | "classic";
+    analog?: boolean;
+    seconds?: boolean;
+    start_at?: "middle" | "pill" | "button";
+  }) => {
+    const prev = { tint, speed, material, analog, seconds, startAt };
+    const next = {
+      tint: patch.tint ?? tint,
+      speed: patch.speed ?? speed,
+      material: patch.material ?? material,
+      analog: patch.analog ?? analog,
+      seconds: patch.seconds ?? seconds,
+      startAt: patch.start_at ?? startAt,
+    };
+    setTint(next.tint);
+    setSpeed(next.speed);
+    setMaterial(next.material);
+    setAnalog(next.analog);
+    setSeconds(next.seconds);
+    setStartAt(next.startAt);
     try {
-      const res = await invoke<string>("set_smooth_style", { tint: nextTint, speed: nextSpeed });
+      const res = await invoke<string>("set_smooth_style", {
+        tint: next.tint,
+        speed: next.speed,
+        material: next.material,
+        analog: next.analog,
+        seconds: next.seconds,
+        startAt: next.startAt,
+      });
       setLog(res);
     } catch (e) {
-      setTint(prevTint);
-      setSpeed(prevSpeed);
+      setTint(prev.tint);
+      setSpeed(prev.speed);
+      setMaterial(prev.material);
+      setAnalog(prev.analog);
+      setSeconds(prev.seconds);
+      setStartAt(prev.startAt);
       setLog(`Error: ${e}`);
     }
+  };
+
+  const onTintSlide = (val: number) => {
+    setTint(val);
+    if (tintTimer.current) clearTimeout(tintTimer.current);
+    tintTimer.current = setTimeout(() => {
+      void applyStyle({ tint: val });
+    }, 150);
   };
 
   const launch = async (tool: string) => {
@@ -302,6 +357,7 @@ export default function App() {
                             <stop offset="100%" stopColor="#818cf8" stopOpacity={0} />
                           </linearGradient>
                         </defs>
+                        <YAxis domain={[0, 100]} hide />
                         <Tooltip
                           contentStyle={{ background: "#0d111b", border: "1px solid #1d273b", borderRadius: 10, fontSize: 12 }}
                         />
@@ -374,9 +430,64 @@ export default function App() {
                     max={0.95}
                     step={0.05}
                     value={tint}
-                    onChange={(e) => applyStyle(parseFloat(e.target.value), speed)}
+                    onChange={(e) => onTintSlide(parseFloat(e.target.value))}
                     className="w-full"
                   />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3.5">
+                  <div className="rounded-xl bg-card border border-line p-5 space-y-3">
+                    <div className="text-[14.5px] font-semibold text-white">Glass Material</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(["liquid", "classic"] as const).map((m) => (
+                        <button
+                          key={m}
+                          onClick={() => applyStyle({ material: m })}
+                          className={`py-2 rounded-xl text-[12.5px] font-semibold capitalize border transition ${
+                            material === m
+                              ? "bg-accent text-slate-950 border-accent"
+                              : "bg-surface border-line text-slate-300 hover:border-slate-500"
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl bg-card border border-line p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="text-[14.5px] font-semibold text-white">Taskbar Clock</div>
+                      <button
+                        onClick={() => applyStyle({ seconds: !seconds })}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                          seconds
+                            ? "bg-accent/15 text-accent border-accent/40"
+                            : "bg-surface text-slate-400 border-line"
+                        }`}
+                      >
+                        Seconds {seconds ? "ON" : "OFF"}
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {([
+                        { id: true, label: "Analog" },
+                        { id: false, label: "Digital" },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.label}
+                          onClick={() => applyStyle({ analog: opt.id })}
+                          className={`py-2 rounded-xl text-[12.5px] font-semibold border transition ${
+                            analog === opt.id
+                              ? "bg-accent text-slate-950 border-accent"
+                              : "bg-surface border-line text-slate-300 hover:border-slate-500"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 <div className="rounded-xl bg-card border border-line p-5 space-y-3">
@@ -385,7 +496,7 @@ export default function App() {
                     {(["relaxed", "normal", "snappy"] as const).map((s) => (
                       <button
                         key={s}
-                        onClick={() => applyStyle(tint, s)}
+                        onClick={() => applyStyle({ speed: s })}
                         className={`py-2.5 rounded-xl text-[13px] font-semibold capitalize border transition ${
                           speed === s
                             ? "bg-accent text-slate-950 border-accent"
@@ -393,6 +504,29 @@ export default function App() {
                         }`}
                       >
                         {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-card border border-line p-5 space-y-3">
+                  <div className="text-[15px] font-semibold text-white">Apps / Start Sheet Position</div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {([
+                      { id: "middle", label: "Centered above bar" },
+                      { id: "button", label: "At Start button" },
+                      { id: "pill", label: "Inside Pill" },
+                    ] as const).map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() => applyStyle({ start_at: p.id })}
+                        className={`py-2.5 rounded-xl text-[12.5px] font-semibold border transition ${
+                          startAt === p.id
+                            ? "bg-accent text-slate-950 border-accent"
+                            : "bg-surface border-line text-slate-300 hover:border-slate-500"
+                        }`}
+                      >
+                        {p.label}
                       </button>
                     ))}
                   </div>
@@ -451,7 +585,7 @@ export default function App() {
                     </div>
                     <button
                       onClick={() => launch(a.id)}
-                      disabled={launchingTool === a.id}
+                      disabled={launchingTool !== null}
                       className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-surface border border-line hover:border-accent text-[12px] font-semibold text-slate-200 transition shrink-0 disabled:opacity-50"
                     >
                       {a.btn}
@@ -463,10 +597,20 @@ export default function App() {
             )}
           </div>
 
-          {/* Footer Log */}
-          <footer className="h-9 px-6 bg-surface border-t border-line flex items-center text-[11px] font-mono text-slate-400 truncate shrink-0">
-            {log}
-          </footer>
+          {/* Footer Log (click to expand multi-line output) */}
+          {logOpen && (
+            <div className="max-h-40 overflow-y-auto px-6 py-3 bg-[#0a0e17] border-t border-line text-[11px] font-mono text-slate-300 whitespace-pre-wrap shrink-0">
+              {log}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setLogOpen((o) => !o)}
+            className="h-9 px-6 bg-surface border-t border-line flex items-center justify-between text-[11px] font-mono text-slate-400 hover:text-slate-200 transition shrink-0 text-left"
+          >
+            <span className="truncate pr-4">{log.split(/\r?\n/)[0]}</span>
+            <span className="text-[10px] text-slate-500 shrink-0">{logOpen ? "hide log" : "expand log"}</span>
+          </button>
         </main>
       </div>
     </div>

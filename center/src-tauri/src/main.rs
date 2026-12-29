@@ -15,11 +15,16 @@ use toml_edit::{value, DocumentMut};
 use url::Url;
 
 #[cfg(windows)]
+use std::os::windows::fs::MetadataExt;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(windows)]
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 const CURRENT_VERSION: &str = "v2.0.0";
 const MAX_SUMS_BYTES: usize = 64 * 1024;
+const MAX_CONFIG_BYTES: u64 = 256 * 1024;
 
 struct SysState {
     sys: Mutex<(System, Disks)>,
@@ -51,6 +56,10 @@ struct Stats {
 struct SmoothStyle {
     tint: f32,
     speed: String,
+    material: String,
+    analog: bool,
+    seconds: bool,
+    start_at: String,
 }
 
 #[derive(Serialize)]
@@ -120,15 +129,26 @@ fn smooth_config_path() -> Result<PathBuf, String> {
 fn os_ctl_path() -> Result<PathBuf, String> {
     let installed = local_app_data()?.join("LunarOS").join("tools").join("os-ctl.ps1");
     if installed.is_file() {
+        reject_symlink(&installed)?;
         return Ok(installed);
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("tools").join("os-ctl.ps1");
+            if sibling.is_file() {
+                reject_symlink(&sibling)?;
+                return Ok(sibling);
+            }
+        }
+    }
     if cfg!(debug_assertions) {
-        let dev = PathBuf::from(r"W:\Projects\LunarOS\tools\os-ctl.ps1");
+        let dev = PathBuf::from(r"W:\LunarOS\repo\tools\os-ctl.ps1");
         if dev.is_file() {
+            reject_symlink(&dev)?;
             return Ok(dev);
         }
     }
-    Err("os-ctl.ps1 not found".into())
+    Err("os-ctl.ps1 not found (re-run LunarOS installer)".into())
 }
 
 fn reject_symlink(path: &Path) -> Result<(), String> {
@@ -136,8 +156,24 @@ fn reject_symlink(path: &Path) -> Result<(), String> {
         if meta.file_type().is_symlink() {
             return Err(format!("refusing symlink: {}", path.display()));
         }
+        #[cfg(windows)]
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(format!("refusing reparse point: {}", path.display()));
+        }
     }
     Ok(())
+}
+
+fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, String> {
+    reject_symlink(path)?;
+    let meta = fs::metadata(path).map_err(|e| format!("stat failed: {e}"))?;
+    if !meta.is_file() {
+        return Err("path is not a regular file".into());
+    }
+    if meta.len() > max_bytes {
+        return Err("config file exceeds maximum allowed size".into());
+    }
+    fs::read_to_string(path).map_err(|e| format!("read failed: {e}"))
 }
 
 fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
@@ -241,7 +277,16 @@ fn get_stats(state: State<'_, SysState>) -> Result<Stats, String> {
         .unwrap_or((0.0, 0.0, 0.0));
 
     let (smooth_on, smooth_mb) = proc_ram_mb(sys, &["smooth.exe", "smooth"]);
-    let (argus_on, argus_mb) = proc_ram_mb(sys, &["argus.exe", "argus", "argus-service.exe", "argus-admin.exe"]);
+    let (argus_on, argus_mb) = proc_ram_mb(
+        sys,
+        &[
+            "argus.exe",
+            "argus",
+            "argus-service.exe",
+            "argus-admin.exe",
+            "argusprivileged.exe",
+        ],
+    );
     let (files_on, files_mb) = proc_ram_mb(sys, &["files.exe", "files", "files.app.server.exe"]);
     let (ev_on, ev_mb) = proc_ram_mb(sys, &["everything.exe", "everything"]);
     let (wh_on, wh_mb) = proc_ram_mb(sys, &["windhawk.exe", "windhawk"]);
@@ -275,11 +320,19 @@ async fn run_action(action: String) -> Result<String, String> {
         .map_err(|e| format!("task failed: {e}"))?
 }
 
+fn ensure_table<'a>(doc: &'a mut DocumentMut, name: &str) -> Result<&'a mut toml_edit::Table, String> {
+    if !doc.contains_key(name) {
+        doc[name] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    doc[name]
+        .as_table_mut()
+        .ok_or_else(|| format!("invalid [{name}] section"))
+}
+
 #[tauri::command]
 fn get_smooth_style() -> Result<SmoothStyle, String> {
     let path = smooth_config_path()?;
-    reject_symlink(&path)?;
-    let text = fs::read_to_string(&path).map_err(|e| format!("read failed: {e}"))?;
+    let text = read_bounded_text(&path, MAX_CONFIG_BYTES)?;
     let doc = text.parse::<DocumentMut>().map_err(|e| format!("invalid toml: {e}"))?;
     let tint = doc
         .get("look")
@@ -296,28 +349,87 @@ fn get_smooth_style() -> Result<SmoothStyle, String> {
         .filter(|s| matches!(*s, "relaxed" | "normal" | "snappy"))
         .unwrap_or("snappy")
         .to_string();
-    Ok(SmoothStyle { tint, speed })
+    let material = doc
+        .get("look")
+        .and_then(|t| t.get("material"))
+        .and_then(|v| v.as_str())
+        .filter(|s| matches!(*s, "liquid" | "classic"))
+        .unwrap_or("liquid")
+        .to_string();
+    let analog = doc
+        .get("status")
+        .and_then(|t| t.get("analog"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let seconds = doc
+        .get("status")
+        .and_then(|t| t.get("seconds"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let start_at = doc
+        .get("search")
+        .and_then(|t| t.get("start_at"))
+        .and_then(|v| v.as_str())
+        .filter(|s| matches!(*s, "middle" | "pill" | "button"))
+        .unwrap_or("middle")
+        .to_string();
+    Ok(SmoothStyle { tint, speed, material, analog, seconds, start_at })
 }
 
 #[tauri::command]
-fn set_smooth_style(state: State<'_, SysState>, tint: f32, speed: String) -> Result<String, String> {
+fn set_smooth_style(
+    state: State<'_, SysState>,
+    tint: f32,
+    speed: String,
+    material: Option<String>,
+    analog: Option<bool>,
+    seconds: Option<bool>,
+    start_at: Option<String>,
+) -> Result<String, String> {
     if !tint.is_finite() {
         return Err("invalid tint".into());
     }
     if !matches!(speed.as_str(), "relaxed" | "normal" | "snappy") {
         return Err("invalid speed".into());
     }
+    if let Some(ref m) = material {
+        if !matches!(m.as_str(), "liquid" | "classic") {
+            return Err("invalid material".into());
+        }
+    }
+    if let Some(ref s) = start_at {
+        if !matches!(s.as_str(), "middle" | "pill" | "button") {
+            return Err("invalid start_at".into());
+        }
+    }
     let clamped = ((tint.clamp(0.30, 0.95) * 100.0).round() / 100.0) as f64;
     let _guard = state.cfg_lock.lock().map_err(|_| "config lock failed".to_string())?;
     let path = smooth_config_path()?;
-    reject_symlink(&path)?;
-    let text = fs::read_to_string(&path).map_err(|e| format!("could not read smooth config: {e}"))?;
+    let text = read_bounded_text(&path, MAX_CONFIG_BYTES)?;
     let mut doc = text.parse::<DocumentMut>().map_err(|e| format!("invalid smooth config: {e}"))?;
-    let look = doc["look"].as_table_mut().ok_or_else(|| "missing [look] section".to_string())?;
-    look["tint"] = value(clamped);
-    look["speed"] = value(speed.as_str());
+    {
+        let look = ensure_table(&mut doc, "look")?;
+        look["tint"] = value(clamped);
+        look["speed"] = value(speed.as_str());
+        if let Some(ref m) = material {
+            look["material"] = value(m.as_str());
+        }
+    }
+    if analog.is_some() || seconds.is_some() {
+        let status = ensure_table(&mut doc, "status")?;
+        if let Some(a) = analog {
+            status["analog"] = value(a);
+        }
+        if let Some(sec) = seconds {
+            status["seconds"] = value(sec);
+        }
+    }
+    if let Some(ref s) = start_at {
+        let search = ensure_table(&mut doc, "search")?;
+        search["start_at"] = value(s.as_str());
+    }
     atomic_write(&path, &doc.to_string())?;
-    Ok(format!("updated smooth: tint={clamped:.2}, speed={speed}"))
+    Ok(format!("saved smooth config (tint={clamped:.2}, speed={speed})"))
 }
 
 #[tauri::command]
@@ -335,6 +447,10 @@ async fn launch_tool(tool: String) -> Result<String, String> {
             "glazewm" => PathBuf::from(r"C:\Program Files\glzr.io\GlazeWM\glazewm.exe"),
             _ => return Err("unknown tool".into()),
         };
+        if let Some(parent) = path.parent() {
+            reject_symlink(parent)?;
+        }
+        reject_symlink(&path)?;
         if !path.is_file() {
             return Err(format!("{tool} is not installed"));
         }
@@ -345,6 +461,39 @@ async fn launch_tool(tool: String) -> Result<String, String> {
     })
     .await
     .map_err(|e| format!("task failed: {e}"))?
+}
+
+fn parse_semver(tag: &str) -> Option<(u64, u64, u64)> {
+    let clean = tag.trim().trim_start_matches(['v', 'V']);
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch_raw = parts.next()?.split('-').next()?;
+    let patch = patch_raw.parse().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    match (parse_semver(latest), parse_semver(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => latest != current,
+    }
+}
+
+async fn read_bounded_response(mut resp: reqwest::Response, max_bytes: usize) -> Option<Vec<u8>> {
+    if let Some(len) = resp.content_length() {
+        if len > max_bytes as u64 {
+            return None;
+        }
+    }
+    let mut buf = Vec::with_capacity(max_bytes.min(4096));
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Some(buf)
 }
 
 fn is_allowed_host(url: &Url) -> bool {
@@ -397,7 +546,7 @@ async fn check_updates() -> Result<UpdateInfo, String> {
         .await
         .map_err(|e| format!("invalid release json: {e}"))?;
 
-    if rel.tag_name == CURRENT_VERSION {
+    if !is_newer_version(&rel.tag_name, CURRENT_VERSION) {
         return Ok(UpdateInfo {
             current: CURRENT_VERSION,
             latest: rel.tag_name,
@@ -407,19 +556,19 @@ async fn check_updates() -> Result<UpdateInfo, String> {
         });
     }
 
+    let expected_name = format!("LunarOS_{}_x64-setup.exe", rel.tag_name.trim_start_matches(['v', 'V']));
     let mut verified = false;
     if let Some(sums_asset) = rel.assets.iter().find(|a| a.name == "SHA256SUMS.txt") {
         if let Ok(parsed) = Url::parse(&sums_asset.browser_download_url) {
             if is_allowed_host(&parsed) {
                 if let Ok(resp) = client.get(parsed).send().await.and_then(|r| r.error_for_status()) {
-                    if let Ok(bytes) = resp.bytes().await {
-                        if bytes.len() <= MAX_SUMS_BYTES {
-                            let text = String::from_utf8_lossy(&bytes);
-                            if has_valid_sha256_entry(&text, "LunarOS-Installer.exe") {
-                                // Hash the checksum manifest itself to confirm non-empty integrity metadata parsed.
-                                let _manifest_digest = Sha256::digest(&bytes);
-                                verified = true;
-                            }
+                    if let Some(bytes) = read_bounded_response(resp, MAX_SUMS_BYTES).await {
+                        let text = String::from_utf8_lossy(&bytes);
+                        if has_valid_sha256_entry(&text, &expected_name)
+                            || has_valid_sha256_entry(&text, "LunarOS-Installer.exe")
+                        {
+                            let _manifest_digest = Sha256::digest(&bytes);
+                            verified = true;
                         }
                     }
                 }
