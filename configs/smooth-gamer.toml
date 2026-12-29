@@ -1,0 +1,52 @@
+# Smooth Gamer profile — crystal-clear Liquid Glass on desktop, zero-overhead when gaming.
+# 100% anti-cheat safe (no kernel drivers, no DLL injection, no modified system files).
+
+[general]
+language = "auto"
+size = 100.0
+replace_taskbar = true
+win_key = true
+alt_tab = true
+media_keys = true
+clips_key = true
+search_key = true
+clock = "auto"
+welcomed = true
+updates = true
+
+[look]
+material = "liquid"
+theme = "dark"
+glass = "live"
+tint = 0.30
+shadows = 80.0
+corners = 100.0
+border = "normal"
+accent = ""
+animations = "windows"
+style = "springy"
+speed = "snappy"
+marquee = false
+saving = "windows"
+album_colour = true
+
+[bar]
+edge = "bottom"
+hide = "smart"
+reserve_space = false
+magnify = true
+growth = 1.35
+hop = false
+previews = "always"
+
+[games]
+step_aside = true
+
+[search]
+everything = true
+windows_start = false
+
+[tools]
+task_manager = ""
+file_manager = ""
+settings = ""

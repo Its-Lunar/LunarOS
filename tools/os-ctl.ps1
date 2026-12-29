@@ -1,6 +1,6 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet("sync-color", "clean", "status", "restart-smooth", "argus", "anim-fast", "smooth-style", "find")]
+    [ValidateSet("sync-color", "clean", "status", "restart-smooth", "argus", "anim-fast", "smooth-style", "find", "game-on", "game-off", "benchmark", "startup-audit", "update")]
     [string]$Action,
     [string]$Query = "",
     [double]$Tint = 0.3,
@@ -136,6 +136,103 @@ switch ($Action) {
             Start-Process $ev -ArgumentList "-search `"$Query`""
         } else {
             Write-Host "Everything.exe not found at $ev"
+        }
+    }
+    "game-on" {
+        # 1. Pause Wallpaper Engine (if installed) to free GPU/VRAM for games
+        $we = Get-ItemProperty "HKCU:\Software\WallpaperEngine" -ErrorAction SilentlyContinue
+        if ($we -and $we.installPath -and (Test-Path $we.installPath)) {
+            Start-Process $we.installPath -ArgumentList "-control pause" -NoNewWindow -ErrorAction SilentlyContinue
+            Write-Host "Paused Wallpaper Engine." -ForegroundColor Green
+        }
+        # 2. Ensure Windows Game Mode is enabled (safe, anti-cheat friendly)
+        New-Item "HKCU:\Software\Microsoft\GameBar" -Force -ErrorAction SilentlyContinue | Out-Null
+        Set-ItemProperty "HKCU:\Software\Microsoft\GameBar" -Name "AllowAutoGameMode" -Value 1 -Type DWord -ErrorAction SilentlyContinue
+        Set-ItemProperty "HKCU:\Software\Microsoft\GameBar" -Name "AutoGameModeEnabled" -Value 1 -Type DWord -ErrorAction SilentlyContinue
+        # 3. Switch to High Performance power plan if available
+        $hp = powercfg /list | Select-String "High performance" | Select-Object -First 1
+        if ($hp -and $hp.Line -match '([0-9a-fA-F\-]{36})') {
+            powercfg /setactive $matches[1] | Out-Null
+            Write-Host "Switched power plan -> High Performance." -ForegroundColor Green
+        }
+        # 4. Report free RAM
+        $freeRam = [Math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 2)
+        Write-Host "Game Mode ON! Free RAM: ${freeRam} GB (anti-cheat safe)." -ForegroundColor Cyan
+    }
+    "game-off" {
+        $we = Get-ItemProperty "HKCU:\Software\WallpaperEngine" -ErrorAction SilentlyContinue
+        if ($we -and $we.installPath -and (Test-Path $we.installPath)) {
+            Start-Process $we.installPath -ArgumentList "-control play" -NoNewWindow -ErrorAction SilentlyContinue
+            Write-Host "Resumed Wallpaper Engine." -ForegroundColor Green
+        }
+        $bal = powercfg /list | Select-String "Balanced" | Select-Object -First 1
+        if ($bal -and $bal.Line -match '([0-9a-fA-F\-]{36})') {
+            powercfg /setactive $matches[1] | Out-Null
+            Write-Host "Restored power plan -> Balanced." -ForegroundColor Green
+        }
+        Write-Host "Game Mode OFF — desktop restored." -ForegroundColor Cyan
+    }
+    "benchmark" {
+        $os = Get-CimInstance Win32_OperatingSystem
+        $cs = Get-CimInstance Win32_ComputerSystem
+        $usedRamMB = [Math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1024, 1)
+        $totRamMB = [Math]::Round($os.TotalVisibleMemorySize / 1024, 1)
+        $procCount = (Get-Process).Count
+        $cFreeGB = [Math]::Round((Get-PSDrive C).Free / 1GB, 2)
+        $stackMB = [Math]::Round(((Get-Process -Name "smooth","argus*","Everything","windhawk" -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 1)
+        $smoothMB = [Math]::Round(((Get-Process -Name "smooth" -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 1)
+        $explorerMB = [Math]::Round(((Get-Process -Name "explorer" -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 1)
+        $snap = [PSCustomObject]@{
+            timestamp = (Get-Date).ToString("o")
+            ram_total_mb = $totRamMB
+            ram_used_mb = $usedRamMB
+            process_count = $procCount
+            c_free_gb = $cFreeGB
+            smooth_mb = $smoothMB
+            explorer_mb = $explorerMB
+            lunar_stack_mb = $stackMB
+        }
+        $dir = Join-Path $env:LOCALAPPDATA "LunarOS"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $out = Join-Path $dir "benchmark.json"
+        $snap | ConvertTo-Json | Set-Content -Path $out -Encoding UTF8
+        Write-Host "=== LunarOS Benchmark Snapshot ===" -ForegroundColor Cyan
+        $snap | Format-List
+        Write-Host "Saved to $out" -ForegroundColor DarkGray
+    }
+    "startup-audit" {
+        Write-Host "=== HKCU Autostart Programs ===" -ForegroundColor Cyan
+        $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue
+        if ($run) {
+            $run.PSObject.Properties | Where-Object { $_.Name -notlike "PS*" } | ForEach-Object {
+                $exeName = [System.IO.Path]::GetFileNameWithoutExtension(($_.Value -replace '^"|".*$', '').Trim())
+                $mb = [Math]::Round(((Get-Process -Name $exeName -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 1)
+                [PSCustomObject]@{ Name = $_.Name; RunningMB = $mb; Command = $_.Value }
+            } | Sort-Object RunningMB -Descending | Format-Table -AutoSize
+        }
+    }
+    "update" {
+        $current = "v1.1.0"
+        Write-Host "Checking GitHub for LunarOS updates (current: $current)..." -ForegroundColor Cyan
+        try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/Its-Lunar/LunarOS/releases/latest" -Headers @{ "User-Agent" = "LunarOS-Updater" } -TimeoutSec 15
+            $latest = $rel.tag_name
+            Write-Host "Latest release: $latest" -ForegroundColor Green
+            if ($latest -and $latest -ne $current) {
+                $asset = $rel.assets | Where-Object { $_.name -eq "LunarOS-Setup.exe" } | Select-Object -First 1
+                if ($asset) {
+                    $out = Join-Path $env:USERPROFILE "Downloads\LunarOS-Setup-$latest.exe"
+                    Write-Host "Downloading $($asset.name) -> $out ..." -ForegroundColor Yellow
+                    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $out -TimeoutSec 120
+                    Write-Host "Downloaded! Launch $out to update." -ForegroundColor Green
+                } else {
+                    Write-Host "Release found at $($rel.html_url)" -ForegroundColor Yellow
+                }
+            } else {
+                Write-Host "You are already on the latest version ($current)!" -ForegroundColor Green
+            }
+        } catch {
+            Write-Host "Could not check for updates: $($_.Exception.Message)" -ForegroundColor Red
         }
     }
 }

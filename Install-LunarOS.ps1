@@ -8,7 +8,7 @@
     Preview every action without modifying anything.
 #>
 param(
-    [ValidateSet("Lite", "Balanced", "Full")]
+    [ValidateSet("Lite", "Balanced", "Full", "Gamer")]
     [string]$Profile = "Lite",
     [switch]$DryRun
 )
@@ -38,7 +38,11 @@ $SmoothSrc = Join-Path $Root "bin\smooth.exe"
 $SmoothDst = Join-Path $InstallDir "smooth.exe"
 $SmoothCfgDir = Join-Path $env:LOCALAPPDATA "Smooth"
 $SmoothCfg = Join-Path $SmoothCfgDir "config.toml"
-$PresetFile = if ($Profile -eq "Lite") { "configs\smooth-lite.toml" } else { "configs\smooth-full.toml" }
+$PresetFile = switch ($Profile) {
+    "Lite"  { "configs\smooth-lite.toml" }
+    "Gamer" { "configs\smooth-gamer.toml" }
+    default { "configs\smooth-full.toml" }
+}
 $PresetSrc = Join-Path $Root $PresetFile
 
 Write-Host "[2/6] Installing Smooth ($Profile) -> $SmoothDst" -ForegroundColor Yellow
@@ -68,7 +72,7 @@ if (-not $DryRun) {
 Write-Host "[4/6] Installing companion tools via winget..." -ForegroundColor Yellow
 if (Get-Command winget -ErrorAction SilentlyContinue) {
     $pkgs = @("voidtools.Everything")
-    if ($Profile -eq "Full") {
+    if ($Profile -eq "Full" -or $Profile -eq "Gamer") {
         $pkgs += @("glzr-io.glazewm", "RamenSoftware.Windhawk")
     }
     foreach ($p in $pkgs) {
@@ -81,11 +85,11 @@ if (Get-Command winget -ErrorAction SilentlyContinue) {
     Write-Host "  winget not found — skipping optional companion installs." -ForegroundColor DarkGray
 }
 
-# 5. Copy GlazeWM config (Full profile) & Windows Terminal theme (Balanced + Full)
-if ($Profile -eq "Full" -or $Profile -eq "Balanced") {
-    Write-Host "[5/6] Installing $(if ($Profile -eq 'Full') { 'GlazeWM & ' } else { '' })Windows Terminal Lunar Glass theme..." -ForegroundColor Yellow
+# 5. Copy GlazeWM config (Full/Gamer) & Windows Terminal theme (Balanced/Full/Gamer)
+if ($Profile -eq "Full" -or $Profile -eq "Balanced" -or $Profile -eq "Gamer") {
+    Write-Host "[5/6] Installing $(if ($Profile -eq 'Full' -or $Profile -eq 'Gamer') { 'GlazeWM & ' } else { '' })Windows Terminal Lunar Glass theme..." -ForegroundColor Yellow
     if (-not $DryRun) {
-        if ($Profile -eq "Full") {
+        if ($Profile -eq "Full" -or $Profile -eq "Gamer") {
             $glazeDir = Join-Path $env:USERPROFILE ".glzr\glazewm"
             New-Item -ItemType Directory -Force -Path $glazeDir | Out-Null
             $glazeSrc = Join-Path $Root "configs\glazewm.yaml"
